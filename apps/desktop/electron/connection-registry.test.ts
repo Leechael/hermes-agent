@@ -28,6 +28,7 @@ import {
   reconcileAppliedGlobalConnection,
   reconcileRegistryDrift,
   REGISTRY_VERSION,
+  registryPrimaryIsRemote,
   rememberSshEnumeration,
   removeConnection,
   resolvedConnectionId,
@@ -1585,4 +1586,43 @@ test('migrateV1ToRegistry carries v1 remote headers into the registry entry', ()
   assert.deepEqual(remote.headers, {
     'CF-Access-Client-Id': { encoding: 'safeStorage', value: 'id' }
   })
+})
+
+// --- primary kind gate ---
+
+test('registryPrimaryIsRemote is true for remote, cloud, and ssh primaries', () => {
+  const dialFields = {
+    remote: { url: 'https://gateway.test' },
+    cloud: { url: 'https://cloud.test', org: 'org-a' },
+    ssh: { host: 'box.test' }
+  } as const
+
+  for (const kind of ['remote', 'cloud', 'ssh'] as const) {
+    const registry = normalizeRegistry({
+      version: REGISTRY_VERSION,
+      primary: 'gw',
+      connections: [
+        { id: 'local', kind: 'local', label: 'This device' },
+        { id: 'gw', kind, label: 'Gateway', ...dialFields[kind] }
+      ]
+    })
+
+    assert.equal(registryPrimaryIsRemote(registry), true)
+  }
+})
+
+test('registryPrimaryIsRemote is false for a local, missing, or dangling primary', () => {
+  assert.equal(registryPrimaryIsRemote(emptyRegistry()), false)
+
+  // normalizeRegistry retargets a dangling primary to 'local'
+  const dangling = normalizeRegistry({
+    version: REGISTRY_VERSION,
+    primary: 'gone',
+    connections: [
+      { id: 'local', kind: 'local', label: 'This device' },
+      { id: 'gw', kind: 'remote', label: 'Gateway', url: 'https://gateway.test' }
+    ]
+  })
+
+  assert.equal(registryPrimaryIsRemote(dangling), false)
 })

@@ -115,6 +115,7 @@ import {
   normalizeRegistry,
   reconcileAppliedGlobalConnection,
   reconcileRegistryDrift,
+  registryPrimaryIsRemote,
   rememberSshEnumeration,
   removeConnection,
   resolvedConnectionId,
@@ -4703,6 +4704,16 @@ async function ensureRuntime(backend) {
   // will rewire startup to spawn the window first and route bootstrap events
   // to a renderer-side install overlay.
   if (backend.kind === 'bootstrap-needed') {
+    // A remote gateway owns the primary connection: never clone or install a
+    // local Hermes behind it implicitly. The first-run setup gate is the one
+    // path allowed to bootstrap locally, and only after the user explicitly
+    // picks "install local" there.
+    if (globalRemoteActive()) {
+      const error = new Error('Local Hermes bootstrap skipped: a remote gateway is the primary connection.')
+      rememberLog(`[bootstrap] ${error.message}`)
+      throw error
+    }
+
     rememberLog('[bootstrap] no Hermes install found; starting first-launch bootstrap')
 
     if (await handOffWindowsBootstrapRecovery('bootstrap-needed')) {
@@ -9623,12 +9634,24 @@ function configuredRemoteProfileNames() {
   return Object.keys(config.profiles || {}).filter(name => profileHasRemoteConnection(config, name))
 }
 
+// True when the registry primary connection is a remote-owned gateway
+// (remote / cloud / ssh). The primary owns the window backend, so this gates
+// every path that would otherwise install or spawn a local Hermes runtime.
+function primaryConnectionIsRemote() {
+  return registryPrimaryIsRemote(readDesktopConnectionsRegistry())
+}
+
 // True when the app is in app-global remote mode (Settings → "All profiles" →
-// Remote/Cloud, or the env override): a SINGLE remote backend serves every
-// profile via ?profile=. Cloud counts — it resolves to a remote backend (Q6).
+// Remote/Cloud, the env override, or a remote registry primary): a SINGLE
+// remote backend serves every profile via ?profile=. Cloud counts — it
+// resolves to a remote backend (Q6).
 // Distinct from per-profile overrides — here there's one host for all.
 function globalRemoteActive() {
   if (process.env.HERMES_DESKTOP_REMOTE_URL) {
+    return true
+  }
+
+  if (primaryConnectionIsRemote()) {
     return true
   }
 
@@ -10194,6 +10217,10 @@ async function ensureRegistryBackend(connectionId, profile) {
       globalRemote: globalRemoteActive(),
       profileRemoteOverride: Boolean(profileHasRemoteOverride(profileKey))
     })
+
+    if (globalRemoteActive()) {
+      throw new Error('This device is disabled while the primary connection is a remote gateway.')
+    }
 
     if (localRoute.delegate) {
       return ensureBackend(profile)

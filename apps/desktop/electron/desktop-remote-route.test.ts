@@ -235,3 +235,87 @@ test('URL route fails closed for different token, headers, kind, or Cloud org', 
 test('local config without overrides returns null', () => {
   assert.equal(resolveDesktopRemoteRoute({ config: { mode: 'local' }, registry: registry('local', []) }), null)
 })
+
+// --- registry primary owns boot routing when v1 mode is local ---
+// Setting a primary in Settings → Connections writes only connections.json,
+// so a non-local primary must route boot to that gateway even while the v1
+// connection.json still says mode 'local'.
+
+test('a remote registry primary wins when v1 mode is local', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: { mode: 'local' },
+    registry: registry('gateway', [
+      { id: 'gateway', kind: 'remote', label: 'Gateway', url: 'https://gateway.test', authMode: 'token', token: tokenA }
+    ])
+  })
+
+  assert.equal(route?.kind, 'remote')
+  assert.equal(route?.source, 'settings')
+  assert.equal(route?.connectionId, 'gateway')
+  assert.equal(route && 'url' in route ? route.url : null, 'https://gateway.test')
+})
+
+test('a cloud registry primary keeps its org when v1 mode is local', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: { mode: 'local' },
+    registry: registry('cloud', [
+      { id: 'cloud', kind: 'cloud', label: 'Cloud', url: 'https://cloud.test', authMode: 'oauth', org: 'org-a' }
+    ])
+  })
+
+  assert.equal(route?.kind, 'cloud')
+  assert.equal(route?.connectionId, 'cloud')
+  assert.equal(route && 'org' in route ? route.org : null, 'org-a')
+})
+
+test('an ssh registry primary wins when v1 mode is local', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: { mode: 'local' },
+    registry: registry('ssh-primary', [
+      { id: 'ssh-primary', kind: 'ssh', label: 'SSH', host: 'box.test', user: 'hermes', port: 2222 }
+    ])
+  })
+
+  assert.equal(route?.kind, 'ssh')
+  assert.equal(route?.connectionId, 'ssh-primary')
+})
+
+test('a non-primary remote row is never honored while the primary is local', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: { mode: 'local' },
+    registry: registry('local', [
+      { id: 'gateway', kind: 'remote', label: 'Gateway', url: 'https://gateway.test', token: tokenA }
+    ])
+  })
+
+  assert.equal(route, null)
+})
+
+test('an ssh primary without a host falls through to local', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: { mode: 'local' },
+    registry: registry('ssh-primary', [{ id: 'ssh-primary', kind: 'ssh', label: 'SSH' }])
+  })
+
+  assert.equal(route, null)
+})
+
+test('a profile override still wins over a remote registry primary', () => {
+  const route = resolveDesktopRemoteRoute({
+    config: {
+      mode: 'local',
+      profiles: {
+        worker: { mode: 'remote', url: 'https://worker.test', authMode: 'token', token: tokenB }
+      }
+    },
+    profile: 'worker',
+    registry: registry('gateway', [
+      { id: 'gateway', kind: 'remote', label: 'Gateway', url: 'https://gateway.test', token: tokenA },
+      { id: 'worker', kind: 'remote', label: 'Worker', url: 'https://worker.test', token: tokenB }
+    ])
+  })
+
+  assert.equal(route?.kind, 'remote')
+  assert.equal(route?.source, 'profile')
+  assert.equal(route?.connectionId, 'worker')
+})

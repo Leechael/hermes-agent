@@ -1013,6 +1013,17 @@ export function normalizeRegistry(raw: unknown): ConnectionRegistry {
 }
 
 /**
+ * True when the registry primary is a remote-owned gateway (remote / cloud /
+ * ssh). The primary owns the window backend, so a non-local primary means
+ * this device must not implicitly install or spawn a local Hermes runtime.
+ */
+export function registryPrimaryIsRemote(registry: ConnectionRegistry): boolean {
+  const primary = registry.connections.find(connection => connection.id === registry.primary)
+
+  return Boolean(primary && primary.kind !== 'local')
+}
+
+/**
  * One-time import of the v1 connection.json shape (global `mode` + `remote`
  * block + per-profile `profiles` map) into a v2 registry. v1 had no labels,
  * so they are derived (URL host, SSH host, "This device") and uniqued by

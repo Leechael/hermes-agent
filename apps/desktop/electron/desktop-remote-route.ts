@@ -133,6 +133,49 @@ export function resolveDesktopRemoteRoute({
   }
 
   if (!modeIsRemoteLike(config.mode)) {
+    // The registry primary owns the window backend. Setting a remote primary
+    // (Settings → Connections) writes only connections.json, and v1 can also
+    // fall back to local on its own (parse error, first-run overwrite) — so
+    // a non-local primary must win here, or boot would silently start (or
+    // clone) a local Hermes instead of the gateway the user chose.
+    const primary = registry.connections.find(connection => connection.id === registry.primary)
+
+    if (primary && (primary.kind === 'remote' || primary.kind === 'cloud') && primary.url) {
+      return withConnectionId(
+        {
+          authMode: normAuthMode(primary.authMode),
+          headers: primary.headers,
+          kind: primary.kind,
+          org: primary.kind === 'cloud' ? String(primary.org || '').trim() || undefined : undefined,
+          source: 'settings' as const,
+          token: primary.token,
+          url: String(primary.url)
+        },
+        primary.id
+      )
+    }
+
+    if (primary?.kind === 'ssh' && primary.host) {
+      const ssh = normalizeSshConfig({
+        host: primary.host,
+        keyPath: primary.keyPath,
+        mode: 'ssh',
+        port: primary.port,
+        remoteHermesPath: primary.remoteHermesPath,
+        remoteProfile: primary.remoteProfile,
+        user: primary.user
+      })
+
+      if (ssh) {
+        const route = { ...ssh, kind: 'ssh' as const }
+
+        return withConnectionId(
+          { kind: 'ssh' as const, source: 'settings' as const, ssh, token: primary.token },
+          matchingConnectionId(registry, route, 'primary') || primary.id
+        )
+      }
+    }
+
     return null
   }
 
